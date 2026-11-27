@@ -5,7 +5,10 @@ import { AdsterraBanner320x50 } from "@/components/AdsterraBanner320x50";
 
 export const metadata: Metadata = {
   title: "EarnTasks - Complete offers, earn rewards",
-  description: "EarnTasks is a global rewards platform. Complete real offers, earn Points, invite friends, and redeem for gaming rewards or PayPal.",
+  description: "EarnTasks is a global rewards platform. Complete real offers, earn points, invite friends, and redeem for gaming rewards.",
+  other: {
+    "offerwall-verification": "6b02e4a602e2d8f6a3b18f0d",
+  },
 };
 
 export const viewport: Viewport = {
