@@ -5,7 +5,6 @@ import { Skeleton } from "@/components/ui/Skeleton";
 
 interface OfferConfig {
   subid: string;
-  offerwall_url: string | null;
   available: boolean;
   message: string | null;
 }
@@ -39,7 +38,6 @@ export default function OffersPage() {
           if (active) {
             setConfig({
               subid: "",
-              offerwall_url: null,
               available: false,
               message:
                 json?.message ??
@@ -49,9 +47,17 @@ export default function OffersPage() {
           return;
         }
         if (!res.ok) throw new Error(json.error ?? "Failed to load offers");
-        if (active) setConfig(json);
+        if (active) {
+          setConfig({
+            subid: typeof json?.subid === "string" ? json.subid : "",
+            available: Boolean(json?.available),
+            message: typeof json?.message === "string" ? json.message : null,
+          });
+        }
       } catch (e) {
-        if (active) setError(e instanceof Error ? e.message : "Failed to load offers");
+        if (active) {
+          setError(e instanceof Error ? e.message : "Failed to load offers");
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -61,9 +67,7 @@ export default function OffersPage() {
     };
   }, []);
 
-  const cpagripUrl = config?.subid
-    ? config.offerwall_url || buildCpagripUrl(config.subid)
-    : "";
+  const cpagripUrl = config?.subid ? buildCpagripUrl(config.subid) : "";
 
   return (
     <>
