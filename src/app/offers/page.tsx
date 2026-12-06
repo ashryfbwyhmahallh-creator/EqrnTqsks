@@ -11,15 +11,29 @@ interface OfferConfig {
 
 type ActiveTab = "cpagrip" | "passive";
 
-const CPAGRIP_WALL_ID = "1923420";
+const CPAGRIP_WALL_ID = "1923527";
 
-const buildCpagripUrl = (uid: string) => {
-  const base = "https://www.cpagrip.com/view.php";
-  const query = new URLSearchParams({
-    id: CPAGRIP_WALL_ID,
-    tracking_id: uid,
-  });
-  return `${base}?${query.toString()}`;
+const buildCpagripSrcDoc = (uid: string) => {
+  const scriptUrl = `https://filestrue.com/script_include.php?id=${CPAGRIP_WALL_ID}&tracking_id=${encodeURIComponent(uid)}`;
+  return `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        min-height: 100%;
+        background: #0f0b1e;
+        color: #ffffff;
+        font-family: system-ui, -apple-system, sans-serif;
+      }
+    </style>
+    <script type="text/javascript" src="${scriptUrl}"></script>
+  </head>
+  <body></body>
+</html>`;
 };
 
 export default function OffersPage() {
@@ -27,6 +41,7 @@ export default function OffersPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<ActiveTab>("cpagrip");
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -67,7 +82,7 @@ export default function OffersPage() {
     };
   }, []);
 
-  const cpagripUrl = config?.subid ? buildCpagripUrl(config.subid) : "";
+  const cpagripSrcDoc = config?.subid ? buildCpagripSrcDoc(config.subid) : "";
 
   return (
     <>
@@ -126,19 +141,19 @@ export default function OffersPage() {
                 <div className="overflow-hidden rounded-2xl border border-brand-border bg-brand-card">
                   <div className="flex items-center justify-between border-b border-brand-border px-4 py-3">
                     <span className="text-sm text-white/60">CPAgrip Offerwall</span>
-                    <a
-                      href={cpagripUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => setReloadKey((k) => k + 1)}
                       className="rounded-lg bg-brand-purple px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-purple-dark"
                     >
-                      Open in New Tab
-                    </a>
+                      Refresh Offers
+                    </button>
                   </div>
                   <iframe
-                    src={cpagripUrl}
+                    key={reloadKey}
+                    srcDoc={cpagripSrcDoc}
                     title="CPAgrip Offers"
-                    className="h-[75vh] min-h-[540px] w-full"
+                    className="h-[75vh] min-h-[540px] w-full border-0"
                     sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
                   />
                 </div>
