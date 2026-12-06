@@ -151,14 +151,11 @@ export default function OffersPage() {
                     <span className="font-mono text-brand-purple">{config.subid}</span>
                   </div>
                   <div className="mt-6">
-                    <a
-                      href="/EarnTasks.apk"
-                      className="inline-block rounded-xl bg-brand-purple px-6 py-3 text-sm font-bold text-white hover:bg-brand-purple-dark"
-                    >
-                      Download Android App (APK)
-                    </a>
+                    <span className="inline-block rounded-xl bg-brand-purple/40 px-6 py-3 text-sm font-bold text-white/80">
+                      Android App Coming Soon
+                    </span>
                     <p className="mt-2 text-xs text-white/40">
-                      Install the app, log in with your EarnTasks account, and enable background sharing.
+                      We are preparing the Android release. Once available, you will use your Account Link ID to earn.
                     </p>
                   </div>
                 </div>
