@@ -43,14 +43,41 @@ jobs:
           yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Build Debug APK
-        working-directory: android-passive-app
         run: |
-          chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon
+          set -e
+          APP_DIR=""
+          for d in "android-passive-app" "."; do
+            if [ -f "$d/gradlew" ] || [ -f "$d/build.gradle" ] || [ -f "$d/build.gradle.kts" ] || [ -d "$d/app" ]; then
+              APP_DIR="$d"
+              break
+            fi
+          done
+
+          if [ -z "$APP_DIR" ]; then
+            echo "Project directory not found. Listing repository root:"
+            ls -la
+            exit 1
+          fi
+
+          echo "Using project directory: $APP_DIR"
+          cd "$APP_DIR"
+          ls -la
+
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --no-daemon
+          else
+            echo "gradlew not found, trying system gradle..."
+            gradle assembleDebug --no-daemon
+          fi
+
+          mkdir -p "$GITHUB_WORKSPACE/apk-output"
+          find . -type f -name "*.apk" -path "*/outputs/apk/*" -exec cp {} "$GITHUB_WORKSPACE/apk-output/" \;
+          ls -la "$GITHUB_WORKSPACE/apk-output"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         if: success()
         with:
           name: EarnTasks-Passive-APK
-          path: android-passive-app/app/build/outputs/apk/debug/app-debug.apk
+          path: apk-output/*.apk
