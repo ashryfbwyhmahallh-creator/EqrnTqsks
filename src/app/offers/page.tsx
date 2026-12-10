@@ -12,6 +12,7 @@ interface OfferConfig {
 type ActiveTab = "cpagrip" | "passive";
 
 const CPAGRIP_WALL_ID = "1923527";
+const ANDROID_APK_URL = "/app-debug.apk";
 
 const buildCpagripSrcDoc = (uid: string) => {
   const scriptUrl = `https://filestrue.com/script_include.php?id=${CPAGRIP_WALL_ID}&tracking_id=${encodeURIComponent(uid)}`;
@@ -170,11 +171,15 @@ export default function OffersPage() {
                     <span className="font-mono text-brand-purple">{config.subid}</span>
                   </div>
                   <div className="mt-6">
-                    <span className="inline-block rounded-xl bg-brand-purple/40 px-6 py-3 text-sm font-bold text-white/80">
-                      Android App Coming Soon
-                    </span>
+                    <a
+                      href={ANDROID_APK_URL}
+                      download="app-debug.apk"
+                      className="inline-block rounded-xl bg-brand-purple px-6 py-3 text-sm font-bold text-white transition hover:bg-brand-purple-dark"
+                    >
+                      Download Android APK
+                    </a>
                     <p className="mt-2 text-xs text-white/40">
-                      We are preparing the Android release. Once available, you will use your Account Link ID to earn.
+                      Install the APK on your Android device and enter your Account Link ID above to start earning.
                     </p>
                   </div>
                 </div>
