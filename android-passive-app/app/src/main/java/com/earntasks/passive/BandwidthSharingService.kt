@@ -28,7 +28,11 @@ class BandwidthSharingService : Service() {
         const val NOTIFICATION_ID = 1001
         const val EXTRA_SUB_ID = "extra_sub_id"
         private const val HEARTBEAT_INTERVAL_MS = 60_000L
-        private const val BACKEND_HEARTBEAT_URL = "https://eqrn-tqsks.vercel.app/api/passive/heartbeat"
+        private const val PASSIVE_POSTBACK_URL = "https://eqrntqsks.vercel.app/api/passive/postback"
+        // عدّل قيمة النقاط لكل دقيقة حسب ما تراه مناسباً (100 نقطة = 1.0 دولار في postback.ts)
+        private const val POINTS_PER_MINUTE = 1
+        // ضع نفس قيمة PASSIVE_APP_SECRET أو POSTBACK_SECRET من إعدادات Vercel إذا كنت مفعّلاً التحقق السري، أو اتركها فارغة ""
+        private const val APP_SECRET = ""
     }
 
     private val heartbeatRunnable = object : Runnable {
@@ -36,7 +40,7 @@ class BandwidthSharingService : Service() {
             if (!isRunning) return
             elapsedSeconds += 60L
             if (isNetworkConnected() && subId.isNotBlank()) {
-                sendHeartbeat(subId, elapsedSeconds)
+                sendPostback(subId, elapsedSeconds)
             }
             handler.postDelayed(this, HEARTBEAT_INTERVAL_MS)
         }
@@ -73,10 +77,15 @@ class BandwidthSharingService : Service() {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    private fun sendHeartbeat(userSubId: String, seconds: Long) {
+    private fun escapeJson(value: String): String {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+    }
+
+    private fun sendPostback(userSubId: String, seconds: Long) {
         Thread {
             try {
-                val url = URL(BACKEND_HEARTBEAT_URL)
+                val eventId = "${userSubId}_${seconds}"
+                val url = URL(PASSIVE_POSTBACK_URL)
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 10_000
@@ -85,8 +94,12 @@ class BandwidthSharingService : Service() {
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 }
 
+                val safeSubId = escapeJson(userSubId)
+                val safeEventId = escapeJson(eventId)
+                val safeSecret = escapeJson(APP_SECRET)
+
                 val payload = """
-                    {"subid":"$userSubId","active_seconds":$seconds,"platform":"android"}
+                    {"subid":"$safeSubId","event_id":"$safeEventId","points":$POINTS_PER_MINUTE,"active_seconds":$seconds,"platform":"android","secret":"$safeSecret"}
                 """.trimIndent()
 
                 conn.outputStream.use { os ->
