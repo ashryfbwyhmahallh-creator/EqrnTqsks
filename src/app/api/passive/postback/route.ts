@@ -8,6 +8,27 @@ import { getClientIp, rateLimit } from "@/lib/rateLimit";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const BYTES_PER_GB = 1024 * 1024 * 1024;
+const TIER1_USD_PER_GB = 0.1; // أوروبا، آسيا، والولايات المتحدة الأمريكية
+const OTHER_COUNTRIES_USD_PER_GB = 0.01; // بقية الدول
+
+// قائمة رموز الدول الأوروبية والآسيوية والولايات المتحدة (ISO 3166-1 alpha-2)
+const TIER1_COUNTRY_CODES = new Set([
+  // الولايات المتحدة
+  "US",
+  // أوروبا
+  "AL", "AD", "AT", "BY", "BE", "BA", "BG", "HR", "CY", "CZ", "DK", "EE",
+  "FI", "FR", "DE", "GR", "HU", "IS", "IE", "IT", "XK", "LV", "LI", "LT",
+  "LU", "MT", "MD", "MC", "ME", "NL", "MK", "NO", "PL", "PT", "RO", "RU",
+  "SM", "RS", "SK", "SI", "ES", "SE", "CH", "UA", "GB", "VA",
+  // آسيا
+  "AF", "AM", "AZ", "BH", "BD", "BT", "BN", "KH", "CN", "GE", "HK", "IN",
+  "ID", "IQ", "IL", "JP", "JO", "KZ", "KW", "KG", "LA", "LB", "MO", "MY",
+  "MV", "MN", "MM", "NP", "KP", "OM", "PK", "PS", "PH", "QA", "SA", "SG",
+  "KR", "LK", "SY", "TW", "TJ", "TH", "TL", "TR", "TM", "AE", "UZ", "VN",
+  "YE",
+]);
+
 function safeEqual(a: string, b: string): boolean {
   const ab = Buffer.from(a);
   const bb = Buffer.from(b);
@@ -21,6 +42,14 @@ function getExpectedSecret(): string {
     process.env.POSTBACK_SECRET ||
     ""
   );
+}
+
+function getRatePerGb(countryCode: string | null): number {
+  const normalized = (countryCode || "").trim().toUpperCase();
+  if (normalized && TIER1_COUNTRY_CODES.has(normalized)) {
+    return TIER1_USD_PER_GB;
+  }
+  return OTHER_COUNTRIES_USD_PER_GB;
 }
 
 async function handle(req: NextRequest) {
@@ -54,6 +83,12 @@ async function handle(req: NextRequest) {
     const eventId = pick(["event_id", "session_id", "tx_id", "lead_id", "id"]);
     const payout = pick(["payout", "amount", "earnings", "usd"]);
     const pointsParam = pick(["points"]);
+    const bytesParam = pick(["bytes", "shared_bytes"]);
+    const mbParam = pick(["mb", "shared_mb"]);
+    const gbParam = pick(["gb", "shared_gb"]);
+    const countryParam =
+      pick(["country", "country_code", "cc"]) ||
+      req.headers.get("x-vercel-ip-country");
     const secret = pick(["secret", "password", "key", "token"]);
 
     const expectedSecret = getExpectedSecret();
@@ -66,8 +101,28 @@ async function handle(req: NextRequest) {
     if (!subid) throw Errors.invalidPostback("Missing subid");
     if (!eventId) throw Errors.invalidPostback("Missing event_id");
 
-    // تحويل النقاط إلى قيمة دولار مكافئة إذا أرسل التطبيق النقاط مباشرة (100 نقطة = 1.0 دولار)
+    const usdPerGb = getRatePerGb(countryParam);
     let resolvedPayout = payout;
+
+    // 1. إذا أرسل التطبيق حجم البيانات (bytes / mb / gb) نحسب القيمة حسب الدولة
+    if (!resolvedPayout && (bytesParam || mbParam || gbParam)) {
+      let gb = 0;
+      if (gbParam) {
+        gb = Number(gbParam);
+      } else if (mbParam) {
+        gb = Number(mbParam) / 1024;
+      } else if (bytesParam) {
+        gb = Number(bytesParam) / BYTES_PER_GB;
+      }
+
+      if (!Number.isFinite(gb) || gb <= 0) {
+        throw Errors.invalidPostback("Invalid bandwidth volume");
+      }
+
+      resolvedPayout = (gb * usdPerGb).toFixed(6);
+    }
+
+    // 2. إذا أرسل التطبيق النقاط مباشرة (100 نقطة = 1.00 دولار)
     if (!resolvedPayout && pointsParam) {
       const pts = Number(pointsParam);
       if (!Number.isFinite(pts) || pts <= 0) {
@@ -77,7 +132,7 @@ async function handle(req: NextRequest) {
     }
 
     if (!resolvedPayout) {
-      throw Errors.invalidPostback("Missing payout or points");
+      throw Errors.invalidPostback("Missing payout, points, or bandwidth volume");
     }
 
     const admin = createAdminClient();
@@ -88,7 +143,13 @@ async function handle(req: NextRequest) {
       campaign_name: "Passive Income App",
       payout: resolvedPayout,
       event_type: "confirmed",
-    });
+      // بيانات إضافية للتوزيع إذا كانت دالة processPostback تقرأها
+      platform_share_percent: 50,
+      referral_share_percent: 20,
+      creator_share_percent: 0,
+      country_code: (countryParam || "OTHER").toUpperCase(),
+      rate_per_gb_usd: usdPerGb,
+    } as Parameters<typeof processPostback>[1]);
 
     if (result.duplicate) {
       return NextResponse.json({
@@ -106,7 +167,8 @@ async function handle(req: NextRequest) {
       points: result.points,
       referral_points: result.referralPoints ?? 0,
       platform_points: result.platformPoints ?? 0,
-      commission_percent: result.commissionPercent ?? 0,
+      commission_percent: result.commissionPercent ?? 20,
+      rate_per_gb_usd: usdPerGb,
     });
   } catch (err) {
     return errorResponse(err);
