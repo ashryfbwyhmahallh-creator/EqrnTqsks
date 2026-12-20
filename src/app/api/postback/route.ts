@@ -15,9 +15,43 @@ function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(ab, bb);
 }
 
-function readParams(req: NextRequest) {
+async function readBodyMap(req: NextRequest): Promise<Record<string, string>> {
+  if (req.method !== "POST") return {};
+  const contentType = req.headers.get("content-type") || "";
+
+  if (contentType.includes("application/json")) {
+    const json = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!json || typeof json !== "object") return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(json)) {
+      if (typeof v === "string" || typeof v === "number") {
+        out[k.toLowerCase()] = String(v);
+      }
+    }
+    return out;
+  }
+
+  if (contentType.includes("application/x-www-form-urlencoded")) {
+    const text = await req.text();
+    const params = new URLSearchParams(text);
+    const out: Record<string, string> = {};
+    for (const [k, v] of params.entries()) {
+      out[k.toLowerCase()] = v;
+    }
+    return out;
+  }
+
+  return {};
+}
+
+function readParams(req: NextRequest, body: Record<string, string>) {
   const sp = req.nextUrl.searchParams;
-  const get = (k: string) => sp.get(k) ?? sp.get(k.toUpperCase()) ?? null;
+  const get = (k: string) =>
+    sp.get(k) ??
+    sp.get(k.toUpperCase()) ??
+    body[k.toLowerCase()] ??
+    req.headers.get(`x-${k.toLowerCase()}`) ??
+    null;
 
   return {
     subid: get("subid") ?? get("sid") ?? get("user_id") ?? get("uid"),
@@ -31,7 +65,12 @@ function readParams(req: NextRequest) {
     campaign_id: get("campaign_id") ?? get("cid") ?? get("offer_id"),
     campaign_name: get("campaign_name") ?? get("cname") ?? get("offer_name"),
     payout: get("payout") ?? get("amount") ?? get("reward"),
-    password: get("password") ?? get("pass") ?? get("secret") ?? get("key"),
+    password:
+      get("password") ??
+      get("pass") ??
+      get("secret") ??
+      get("key") ??
+      req.headers.get("x-postback-secret"),
     event_type: get("event") ?? get("event_type") ?? get("status"),
     country: get("country") ?? get("geo"),
   };
@@ -39,9 +78,9 @@ function readParams(req: NextRequest) {
 
 function getExpectedSecret(): string {
   return (
+    process.env.CPAGRIP_POSTBACK_SECRET ||
     process.env.POSTBACK_SECRET ||
     process.env.POSTBACK_PASSWORD ||
-    process.env.CPALEAD_POSTBACK_PASSWORD ||
     ""
   );
 }
@@ -50,8 +89,13 @@ async function handle(req: NextRequest) {
   try {
     rateLimit("postback:" + getClientIp(req.headers), 120, 60000);
 
-    const p = readParams(req);
+    const body = await readBodyMap(req);
+    const p = readParams(req, body);
     const expectedSecret = getExpectedSecret();
+
+    if (!expectedSecret && process.env.NODE_ENV === "production") {
+      throw Errors.invalidPostback("Postback secret is not configured");
+    }
 
     if (expectedSecret) {
       if (!p.password || !safeEqual(p.password, expectedSecret)) {
