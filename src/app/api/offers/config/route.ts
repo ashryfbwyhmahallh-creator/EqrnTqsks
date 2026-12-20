@@ -7,13 +7,12 @@ import { errorResponse, Errors } from "@/lib/errors";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const OFFERWALL_PUBLIC_KEY =
-  process.env.NEXT_PUBLIC_OFFERWALL_API_KEY || "A4TfTqneEKPQhyQw0KqQucqQsQqUUN";
-const OFFERWALL_SECRET_KEY = process.env.OFFERWALL_SECRET_KEY || "";
+const CPAGRIP_FEED_URL = process.env.CPAGRIP_FEED_URL || "";
+const CPAGRIP_SECRET_KEY = process.env.CPAGRIP_POSTBACK_SECRET || "";
 
-function signUserId(userId: string, secret: string): string {
+function signTrackingId(trackingId: string, secret: string): string {
   if (!secret) return "";
-  return crypto.createHmac("sha256", secret).update(userId).digest("hex");
+  return crypto.createHmac("sha256", secret).update(trackingId).digest("hex");
 }
 
 export async function GET(req: NextRequest) {
@@ -25,36 +24,46 @@ export async function GET(req: NextRequest) {
     if (vpn.blocked) {
       return NextResponse.json(
         {
-          subid: null,
-          offerwall_url: null,
+          provider: "cpagrip",
+          tracking_id: null,
+          offer_url: null,
           available: false,
-          demo: false,
           reason: vpn.reason,
           message:
-            "Offerwall unavailable: VPN/proxy/Tor traffic detected. Disable it and refresh.",
+            "Offers unavailable: VPN/proxy/Tor traffic detected. Disable it and refresh.",
         },
         { status: 403 }
       );
     }
 
-    const subid = String(user.id);
-    const sig = signUserId(subid, OFFERWALL_SECRET_KEY);
-
-    const params = new URLSearchParams({
-      apiKey: OFFERWALL_PUBLIC_KEY,
-      userId: subid,
-    });
-    if (sig) {
-      params.set("sig", sig);
+    if (!CPAGRIP_FEED_URL) {
+      return NextResponse.json(
+        {
+          provider: "cpagrip",
+          tracking_id: null,
+          offer_url: null,
+          available: false,
+          reason: "missing_cpagrip_feed_url",
+          message: "CPAGrip feed URL is not configured.",
+        },
+        { status: 503 }
+      );
     }
 
-    const offerwallUrl = `https://offerwall.me/wall?${params.toString()}`;
+    const trackingId = String(user.id);
+    const sig = signTrackingId(trackingId, CPAGRIP_SECRET_KEY);
+
+    const url = new URL(CPAGRIP_FEED_URL);
+    url.searchParams.set("tracking_id", trackingId);
+    if (sig) {
+      url.searchParams.set("sig", sig);
+    }
 
     return NextResponse.json({
-      subid,
-      offerwall_url: offerwallUrl,
+      provider: "cpagrip",
+      tracking_id: trackingId,
+      offer_url: url.toString(),
       available: true,
-      demo: false,
       vpn_checked: vpn.checked,
       message: null,
     });
