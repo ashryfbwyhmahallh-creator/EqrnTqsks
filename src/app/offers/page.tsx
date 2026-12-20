@@ -48,7 +48,8 @@ function resolveCpagripScriptUrl(rawSrc: string | null | undefined, trackingId: 
 }
 
 /**
- * Builds the HTML document loaded inside the iframe for the CPAGrip offerwall script.
+ * Builds the HTML document loaded inside the iframe for the CPAGrip offerwall script,
+ * including a runtime fixer for escaped HTML icon strings and broken images.
  */
 function buildCpagripSrcDoc(trackingId: string, rawScriptSrc: string | null | undefined): string {
   const scriptUrl = resolveCpagripScriptUrl(rawScriptSrc, trackingId);
@@ -69,66 +70,112 @@ function buildCpagripSrcDoc(trackingId: string, rawScriptSrc: string | null | un
         font-family: system-ui, -apple-system, sans-serif;
       }
       img.cpa-fallback-icon {
-        width: 44px;
-        height: 44px;
+        width: 48px;
+        height: 48px;
         border-radius: 10px;
         object-fit: cover;
         background: rgba(124, 58, 237, 0.25);
+        display: inline-block;
       }
     </style>
     <script type="text/javascript" src="${safeSrcAttr}"></script>
   </head>
   <body>
     <script>
-      (function repairCpagripImages() {
+      (function repairCpagripOfferwall() {
         var FALLBACK_SVG =
           "data:image/svg+xml;utf8," +
           encodeURIComponent(
             '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#251b47"/><path d="M20 34l8 8 16-18" fill="none" stroke="#a78bfa" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
           );
 
-        function normalizeImg(img) {
-          if (!img || img.dataset.cpaFixed === "1") return;
-          var dataSrc = img.getAttribute("data-src") || img.getAttribute("data-original");
-          if (dataSrc && (!img.getAttribute("src") || img.getAttribute("src").indexOf("http") !== 0)) {
-            img.setAttribute("src", dataSrc.replace(/^http:\/\//i, "https://"));
-          }
+        function attachImageGuards(img) {
+          if (!img || img.dataset.cpaGuarded === "1") return;
+          img.dataset.cpaGuarded = "1";
+
           var src = img.getAttribute("src") || "";
           if (src.indexOf("http://") === 0) {
-            img.setAttribute("src", "https://" + src.slice(7));
+            src = "https://" + src.slice(7);
+            img.setAttribute("src", src);
           }
           img.classList.add("cpa-fallback-icon");
-          img.addEventListener(
-            "error",
-            function onImgError() {
-              if (img.dataset.cpaRetried !== "1" && src.indexOf("filestrue.com") === -1) {
-                img.dataset.cpaRetried = "1";
-                img.src = "https://filestrue.com/" + src.replace(/^\/+/, "");
-                return;
-              }
-              img.dataset.cpaFixed = "1";
-              img.src = FALLBACK_SVG;
-            },
-            { once: false }
-          );
+
+          img.addEventListener("error", function () {
+            if (img.dataset.cpaFallbackDone === "1") return;
+            img.dataset.cpaFallbackDone = "1";
+            img.src = FALLBACK_SVG;
+          });
+
+          if (img.complete && img.naturalWidth === 0) {
+            img.dataset.cpaFallbackDone = "1";
+            img.src = FALLBACK_SVG;
+          }
         }
 
-        function scan() {
-          document.querySelectorAll("img").forEach(function (img) {
-            normalizeImg(img);
-            if (img.complete && img.naturalWidth === 0) {
-              img.dataset.cpaFixed = "1";
-              img.src = FALLBACK_SVG;
+        function unescapeIconTextNodes() {
+          var walker = document.createTreeWalker(
+            document.body || document.documentElement,
+            NodeFilter.SHOW_TEXT,
+            null
+          );
+          var textNodes = [];
+          var current;
+          while ((current = walker.nextNode())) {
+            var val = current.nodeValue || "";
+            if (val.indexOf("<img") !== -1 || val.indexOf("&lt;img") !== -1 || val.indexOf("src=") !== -1) {
+              if (val.indexOf("margin-top") !== -1 || val.indexOf("<div") !== -1 || val.indexOf("<img") !== -1) {
+                textNodes.push(current);
+              }
             }
+          }
+
+          textNodes.forEach(function (node) {
+            var parent = node.parentNode;
+            if (!parent) return;
+
+            var raw = (node.nodeValue || "")
+              .replace(/&lt;/g, "<")
+              .replace(/&gt;/g, ">")
+              .replace(/&quot;/g, '"')
+              .replace(/&#39;/g, "'");
+
+            var match = raw.match(/src=['"]([^'"]+)['"]/i);
+            var wrapper = document.createElement("div");
+            wrapper.style.marginTop = "5px";
+
+            var img = document.createElement("img");
+            var url = match ? match[1] : "";
+            if (url.indexOf("http://") === 0) {
+              url = "https://" + url.slice(7);
+            }
+            img.src = url || FALLBACK_SVG;
+            attachImageGuards(img);
+
+            wrapper.appendChild(img);
+            parent.replaceChild(wrapper, node);
           });
         }
 
-        var observer = new MutationObserver(scan);
-        observer.observe(document.documentElement, { childList: true, subtree: true });
+        function scan() {
+          unescapeIconTextNodes();
+          document.querySelectorAll("img").forEach(attachImageGuards);
+        }
+
+        var observer = new MutationObserver(function () {
+          scan();
+        });
+
+        observer.observe(document.documentElement, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+        });
+
         window.addEventListener("load", function () {
           scan();
-          setTimeout(scan, 1200);
-          setTimeout(scan, 3500);
+          setTimeout(scan, 800);
+          setTimeout(scan, 2200);
+          setTimeout(scan, 4500);
         });
       })();
     </script>
