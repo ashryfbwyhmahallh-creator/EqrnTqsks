@@ -48,7 +48,7 @@ function resolveCpagripScriptUrl(rawSrc: string | null | undefined, trackingId: 
 }
 
 /**
- * Builds the sandboxed iframe HTML document that loads the CPAGrip offerwall script.
+ * Builds the iframe HTML document that loads the CPAGrip offerwall script.
  */
 function buildCpagripSrcDoc(trackingId: string, rawScriptSrc: string | null | undefined): string {
   const scriptUrl = resolveCpagripScriptUrl(rawScriptSrc, trackingId);
@@ -85,8 +85,11 @@ export default function OffersPage() {
     let active = true;
 
     async function loadConfig() {
+      setLoading(true);
+      setError(null);
+
       try {
-        const res = await fetch("/api/offers/config", { cache: "no-store" });
+        const res = await fetch(`/api/offers/config?t=${reloadKey}`, { cache: "no-store" });
         const json = (await res.json()) as OfferConfigResponse;
 
         if (!active) return;
@@ -124,7 +127,7 @@ export default function OffersPage() {
         setConfig({
           trackingId: resolvedTrackingId,
           scriptSrc: resolvedScriptSrc,
-          available: Boolean(json?.available ?? true),
+          available: Boolean(json?.available === true),
           message: typeof json?.message === "string" ? json.message : null,
         });
       } catch (err) {
@@ -143,7 +146,7 @@ export default function OffersPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [reloadKey]);
 
   const cpagripSrcDoc = useMemo(() => {
     if (!config?.available || !config.trackingId) return "";
@@ -194,8 +197,8 @@ export default function OffersPage() {
                 key={reloadKey}
                 srcDoc={cpagripSrcDoc}
                 title="CPAgrip Offerwall"
+                referrerPolicy="no-referrer-when-downgrade"
                 className="h-[75vh] min-h-[540px] w-full border-0"
-                sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
               />
             </div>
           )}
