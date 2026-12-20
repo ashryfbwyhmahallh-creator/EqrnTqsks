@@ -48,7 +48,7 @@ function resolveCpagripScriptUrl(rawSrc: string | null | undefined, trackingId: 
 }
 
 /**
- * Builds the iframe HTML document that loads the CPAGrip offerwall script.
+ * Builds the HTML document loaded inside the iframe for the CPAGrip offerwall script.
  */
 function buildCpagripSrcDoc(trackingId: string, rawScriptSrc: string | null | undefined): string {
   const scriptUrl = resolveCpagripScriptUrl(rawScriptSrc, trackingId);
@@ -68,10 +68,71 @@ function buildCpagripSrcDoc(trackingId: string, rawScriptSrc: string | null | un
         color: #ffffff;
         font-family: system-ui, -apple-system, sans-serif;
       }
+      img.cpa-fallback-icon {
+        width: 44px;
+        height: 44px;
+        border-radius: 10px;
+        object-fit: cover;
+        background: rgba(124, 58, 237, 0.25);
+      }
     </style>
     <script type="text/javascript" src="${safeSrcAttr}"></script>
   </head>
-  <body></body>
+  <body>
+    <script>
+      (function repairCpagripImages() {
+        var FALLBACK_SVG =
+          "data:image/svg+xml;utf8," +
+          encodeURIComponent(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#251b47"/><path d="M20 34l8 8 16-18" fill="none" stroke="#a78bfa" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+          );
+
+        function normalizeImg(img) {
+          if (!img || img.dataset.cpaFixed === "1") return;
+          var dataSrc = img.getAttribute("data-src") || img.getAttribute("data-original");
+          if (dataSrc && (!img.getAttribute("src") || img.getAttribute("src").indexOf("http") !== 0)) {
+            img.setAttribute("src", dataSrc.replace(/^http:\/\//i, "https://"));
+          }
+          var src = img.getAttribute("src") || "";
+          if (src.indexOf("http://") === 0) {
+            img.setAttribute("src", "https://" + src.slice(7));
+          }
+          img.classList.add("cpa-fallback-icon");
+          img.addEventListener(
+            "error",
+            function onImgError() {
+              if (img.dataset.cpaRetried !== "1" && src.indexOf("filestrue.com") === -1) {
+                img.dataset.cpaRetried = "1";
+                img.src = "https://filestrue.com/" + src.replace(/^\/+/, "");
+                return;
+              }
+              img.dataset.cpaFixed = "1";
+              img.src = FALLBACK_SVG;
+            },
+            { once: false }
+          );
+        }
+
+        function scan() {
+          document.querySelectorAll("img").forEach(function (img) {
+            normalizeImg(img);
+            if (img.complete && img.naturalWidth === 0) {
+              img.dataset.cpaFixed = "1";
+              img.src = FALLBACK_SVG;
+            }
+          });
+        }
+
+        var observer = new MutationObserver(scan);
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+        window.addEventListener("load", function () {
+          scan();
+          setTimeout(scan, 1200);
+          setTimeout(scan, 3500);
+        });
+      })();
+    </script>
+  </body>
 </html>`;
 }
 
@@ -89,12 +150,12 @@ export default function OffersPage() {
       setError(null);
 
       try {
-        const res = await fetch(`/api/offers/config?t=${reloadKey}`, { cache: "no-store" });
+        const res = await fetch(`/api/offers/config?r=${reloadKey}`, { cache: "no-store" });
         const json = (await res.json()) as OfferConfigResponse;
 
         if (!active) return;
 
-        if (res.status === 403 || json?.available === false) {
+        if (res.status === 403 || json?.available !== true) {
           setConfig({
             trackingId: "",
             scriptSrc: "",
@@ -104,10 +165,6 @@ export default function OffersPage() {
               "Offers are unavailable on this connection (VPN/Proxy detected).",
           });
           return;
-        }
-
-        if (!res.ok) {
-          throw new Error(json?.error ?? json?.message ?? "Failed to load offers");
         }
 
         const resolvedTrackingId =
@@ -127,8 +184,13 @@ export default function OffersPage() {
         setConfig({
           trackingId: resolvedTrackingId,
           scriptSrc: resolvedScriptSrc,
-          available: Boolean(json?.available === true),
-          message: typeof json?.message === "string" ? json.message : null,
+          available: Boolean(resolvedTrackingId),
+          message:
+            typeof json?.message === "string"
+              ? json.message
+              : resolvedTrackingId
+                ? null
+                : "Missing tracking identifier for offers.",
         });
       } catch (err) {
         if (active) {
@@ -194,11 +256,11 @@ export default function OffersPage() {
                 </button>
               </div>
               <iframe
-                key={reloadKey}
-                srcDoc={cpagripSrcDoc}
+                key={`${config?.trackingId}-${reloadKey}`}
                 title="CPAgrip Offerwall"
+                srcDoc={cpagripSrcDoc}
                 referrerPolicy="no-referrer-when-downgrade"
-                className="h-[75vh] min-h-[540px] w-full border-0"
+                className="h-[680px] w-full border-0 bg-[#0f0b1e]"
               />
             </div>
           )}
