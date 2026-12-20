@@ -21,6 +21,10 @@ export interface PostbackResult {
   commissionPercent?: number;
 }
 
+const PLATFORM_SHARE_PERCENT = 30;
+const BASE_USER_SHARE_PERCENT = 70;
+const REFERRAL_SHARE_PERCENT = 20;
+
 // 1.0 payout = 100 points, 0.5 payout = 50 points
 export function parsePayoutToPoints(payout: string): number {
   const cleaned = String(payout).trim().replace(/^\$/, "");
@@ -89,7 +93,7 @@ export async function processPostback(
       .from("transactions")
       .select("id, points")
       .eq("reference", input.lead_id)
-      .eq("type", "OFFER_REWARD")
+      .in("type", ["CPA_REWARD", "OFFER_REWARD"])
       .maybeSingle();
 
     if (priorCredit && Number(priorCredit.points) > 0) {
@@ -99,7 +103,7 @@ export async function processPostback(
         status: "available",
         points: -Math.abs(Number(priorCredit.points)),
         reference: `rev:${input.lead_id}`,
-        description: `Reversal for offer ${input.campaign_name ?? input.campaign_id ?? input.lead_id}`,
+        description: `Reversal for CPAGrip offer ${input.campaign_name ?? input.campaign_id ?? input.lead_id}`,
       });
     }
 
@@ -151,33 +155,30 @@ export async function processPostback(
 
   // حساب النسب:
   // الموقع: 30%
-  // المستخدم الأساسي: 70% - تُخصم منها نسبة الإحالة (20% مستخدم عادي أو 50% صانع محتوى)
-  const platformSharePercent = 30;
-  const baseUserSharePercent = 70;
-
+  // المستخدم الأساسي: 70% - تُخصم منها نسبة الإحالة (20%) عند وجود محيل صالح
   let referralPercent = 0;
   let referrerId: string | null = null;
 
   if (user.referred_by && String(user.referred_by) !== String(user.id)) {
     const { data: referrer } = await admin
       .from("profiles")
-      .select("id, is_creator, is_blocked")
+      .select("id, is_blocked")
       .eq("id", user.referred_by)
       .maybeSingle();
 
     if (referrer && !referrer.is_blocked) {
       referrerId = String(referrer.id);
-      referralPercent = referrer.is_creator ? 50 : 20;
+      referralPercent = REFERRAL_SHARE_PERCENT;
     }
   }
 
-  const platformPoints = pctPoints(totalPoints, platformSharePercent);
+  const platformPoints = pctPoints(totalPoints, PLATFORM_SHARE_PERCENT);
   const referralPoints = referrerId ? pctPoints(totalPoints, referralPercent) : 0;
-  const userNetPercent = Math.max(0, baseUserSharePercent - referralPercent);
+  const userNetPercent = Math.max(0, BASE_USER_SHARE_PERCENT - referralPercent);
   const userPoints = pctPoints(totalPoints, userNetPercent);
 
   const status = confirmed ? "available" : "pending";
-  const label = input.campaign_name ?? input.campaign_id ?? "Offerwall conversion";
+  const label = input.campaign_name ?? input.campaign_id ?? "CPAGrip conversion";
 
   if (userPoints > 0) {
     await applyLedger(admin, {
@@ -186,7 +187,7 @@ export async function processPostback(
       status,
       points: userPoints,
       reference: input.lead_id,
-      description: `Offer reward: ${label}`,
+      description: `CPAGrip reward: ${label}`,
     });
   }
 
