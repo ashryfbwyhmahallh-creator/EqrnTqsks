@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { NavBar } from "@/components/NavBar";
 import { Skeleton } from "@/components/ui/Skeleton";
 
@@ -12,32 +12,22 @@ message: string | null;
 }
 
 const CPAGRIP_WALL_ID = "1923527";
-const DEFAULT_SCRIPT_HOST = "https://filestrue.com/script_include.php";
 
-/
+const buildCpagripSrcDoc = (uid: string, scriptSrc?: string) => {
+const baseUrl =
+scriptSrc && scriptSrc.trim().length > 0
+? scriptSrc.trim()
+: https://filestrue.com/script_include.php?id=${encodeURIComponent(CPAGRIP_WALL_ID)};
 
-يبني مستند HTML داخلي للـ iframe لتحميل سكربت CPAGrip مع تمرير معرّف التتبع.
-*/
-function buildCpagripSrcDoc(uid: string, scriptSrc: string): string {
-const safeBase = scriptSrc || ${DEFAULT_SCRIPT_HOST}?id=${CPAGRIP_WALL_ID};
-let finalUrl = safeBase;
-
-try {
-const parsed = new URL(safeBase);
-if (!parsed.searchParams.get("id")) {
-parsed.searchParams.set("id", CPAGRIP_WALL_ID);
-}
-parsed.searchParams.set("tracking_id", uid);
-finalUrl = parsed.toString();
-} catch {
-const separator = safeBase.includes("?") ? "&" : "?";
-finalUrl = ${safeBase}${separator}id=${CPAGRIP_WALL_ID}&tracking_id=${encodeURIComponent(uid)};
-}
+const separator = baseUrl.includes("?") ? "&" : "?";
+const finalScriptUrl = uid
+? ${baseUrl}${separator}tracking_id=${encodeURIComponent(uid)}
+: baseUrl;
 
 return `
 
 `;
-}
+};
 
 export default function OffersPage() {
 const [config, setConfig] = useState(null);
@@ -51,16 +41,28 @@ let active = true;
 (async () => {
   try {
     const res = await fetch("/api/offers/config", { cache: "no-store" });
-    const json = await res.json().catch(() => ({}));
+    const json = await res.json();
+
+    const trackingId =
+      typeof json?.tracking_id === "string" && json.tracking_id.trim()
+        ? json.tracking_id.trim()
+        : typeof json?.subid === "string" && json.subid.trim()
+          ? json.subid.trim()
+          : "";
+
+    const scriptSrc =
+      typeof json?.script_src === "string" && json.script_src.trim()
+        ? json.script_src.trim()
+        : `https://filestrue.com/script_include.php?id=${encodeURIComponent(CPAGRIP_WALL_ID)}`;
 
     if (res.status === 403 || json?.available === false) {
       if (active) {
         setConfig({
           trackingId: "",
-          scriptSrc: "",
+          scriptSrc,
           available: false,
           message:
-            typeof json?.message === "string"
+            typeof json?.message === "string" && json.message.trim()
               ? json.message
               : "Offers are unavailable on this connection (VPN/Proxy detected).",
         });
@@ -70,26 +72,18 @@ let active = true;
 
     if (!res.ok) {
       throw new Error(
-        typeof json?.error === "string" ? json.error : "Failed to load offers"
+        typeof json?.error === "string"
+          ? json.error
+          : typeof json?.message === "string"
+            ? json.message
+            : "Failed to load offers"
       );
     }
 
-    const resolvedUid =
-      typeof json?.tracking_id === "string" && json.tracking_id.trim()
-        ? json.tracking_id.trim()
-        : typeof json?.subid === "string" && json.subid.trim()
-          ? json.subid.trim()
-          : "";
-
-    const resolvedScriptSrc =
-      typeof json?.script_src === "string" && json.script_src.trim()
-        ? json.script_src.trim()
-        : `${DEFAULT_SCRIPT_HOST}?id=${CPAGRIP_WALL_ID}`;
-
     if (active) {
       setConfig({
-        trackingId: resolvedUid,
-        scriptSrc: resolvedScriptSrc,
+        trackingId,
+        scriptSrc,
         available: Boolean(json?.available ?? true),
         message: typeof json?.message === "string" ? json.message : null,
       });
@@ -99,7 +93,9 @@ let active = true;
       setError(e instanceof Error ? e.message : "Failed to load offers");
     }
   } finally {
-    if (active) setLoading(false);
+    if (active) {
+      setLoading(false);
+    }
   }
 })();
 
@@ -110,17 +106,17 @@ return () => {
 
 }, []);
 
-const cpagripSrcDoc = useMemo(() => {
-if (!config?.available || !config?.trackingId) return "";
-return buildCpagripSrcDoc(config.trackingId, config.scriptSrc);
-}, [config]);
+const cpagripSrcDoc =
+config?.available && config?.trackingId
+? buildCpagripSrcDoc(config.trackingId, config.scriptSrc)
+: "";
 
 return (
 <>
 
 Earn Points
 
-Choose your preferred way to earn Points globally. Rewards are credited automatically.
+Complete CPA offers globally. Rewards are credited automatically.
 
 {error && (
 
