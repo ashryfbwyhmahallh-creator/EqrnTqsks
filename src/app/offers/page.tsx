@@ -13,21 +13,30 @@ message: string | null;
 
 const CPAGRIP_WALL_ID = "1923527";
 
-const buildCpagripSrcDoc = (uid: string, scriptSrc?: string) => {
+function buildCpagripSrcDoc(uid: string, scriptSrc?: string): string {
+const fallbackSrc =
+"https://filestrue.com/script_include.php?id=" +
+encodeURIComponent(CPAGRIP_WALL_ID);
 const baseUrl =
-scriptSrc && scriptSrc.trim().length > 0
-? scriptSrc.trim()
-: https://filestrue.com/script_include.php?id=${encodeURIComponent(CPAGRIP_WALL_ID)};
-
+scriptSrc && scriptSrc.trim().length > 0 ? scriptSrc.trim() : fallbackSrc;
 const separator = baseUrl.includes("?") ? "&" : "?";
 const finalScriptUrl = uid
-? ${baseUrl}${separator}tracking_id=${encodeURIComponent(uid)}
+? baseUrl + separator + "tracking_id=" + encodeURIComponent(uid)
 : baseUrl;
 
-return `
-
-`;
-};
+return [
+"",
+'',
+"",
+'',
+'',
+"",
+'',
+"",
+"",
+"",
+].join("\n");
+}
 
 export default function OffersPage() {
 const [config, setConfig] = useState(null);
@@ -50,10 +59,14 @@ let active = true;
           ? json.subid.trim()
           : "";
 
+    const fallbackSrc =
+      "https://filestrue.com/script_include.php?id=" +
+      encodeURIComponent(CPAGRIP_WALL_ID);
+
     const scriptSrc =
       typeof json?.script_src === "string" && json.script_src.trim()
         ? json.script_src.trim()
-        : `https://filestrue.com/script_include.php?id=${encodeURIComponent(CPAGRIP_WALL_ID)}`;
+        : fallbackSrc;
 
     if (res.status === 403 || json?.available === false) {
       if (active) {
