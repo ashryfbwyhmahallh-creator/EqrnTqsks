@@ -1,136 +1,206 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { NavBar } from "@/components/NavBar";
 import { Skeleton } from "@/components/ui/Skeleton";
 
-interface OfferConfig {
-trackingId: string;
-scriptSrc: string;
-available: boolean;
-message: string | null;
+interface OfferConfigResponse {
+  tracking_id?: string | null;
+  subid?: string | null;
+  script_src?: string | null;
+  offer_url?: string | null;
+  available?: boolean;
+  message?: string | null;
+  error?: string | null;
+}
+
+interface OfferState {
+  trackingId: string;
+  scriptSrc: string;
+  available: boolean;
+  message: string | null;
 }
 
 const CPAGRIP_WALL_ID = "1923527";
+const DEFAULT_SCRIPT_SRC = `https://filestrue.com/script_include.php?id=${CPAGRIP_WALL_ID}`;
 
-function buildCpagripSrcDoc(uid: string, scriptSrc?: string): string {
-const fallbackSrc =
-"https://filestrue.com/script_include.php?id=" +
-encodeURIComponent(CPAGRIP_WALL_ID);
-const baseUrl =
-scriptSrc && scriptSrc.trim().length > 0 ? scriptSrc.trim() : fallbackSrc;
-const separator = baseUrl.includes("?") ? "&" : "?";
-const finalScriptUrl = uid
-? baseUrl + separator + "tracking_id=" + encodeURIComponent(uid)
-: baseUrl;
+/**
+ * Validates and resolves the CPAGrip script URL with tracking_id appended safely.
+ */
+function resolveCpagripScriptUrl(rawSrc: string | null | undefined, trackingId: string): string {
+  const candidate = (rawSrc || DEFAULT_SCRIPT_SRC).trim();
 
-return [
-"",
-'',
-"",
-'',
-'',
-"",
-'',
-"",
-"",
-"",
-].join("\n");
+  try {
+    const url = new URL(candidate);
+    if (url.protocol !== "https:") {
+      return DEFAULT_SCRIPT_SRC;
+    }
+    if (trackingId && !url.searchParams.has("tracking_id")) {
+      url.searchParams.set("tracking_id", trackingId);
+    }
+    return url.toString();
+  } catch {
+    const separator = DEFAULT_SCRIPT_SRC.includes("?") ? "&" : "?";
+    return trackingId
+      ? `${DEFAULT_SCRIPT_SRC}${separator}tracking_id=${encodeURIComponent(trackingId)}`
+      : DEFAULT_SCRIPT_SRC;
+  }
+}
+
+/**
+ * Builds the sandboxed iframe HTML document that loads the CPAGrip offerwall script.
+ */
+function buildCpagripSrcDoc(trackingId: string, rawScriptSrc: string | null | undefined): string {
+  const scriptUrl = resolveCpagripScriptUrl(rawScriptSrc, trackingId);
+  const safeSrcAttr = scriptUrl.replace(/"/g, "&quot;");
+
+  return `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        min-height: 100%;
+        background: #0f0b1e;
+        color: #ffffff;
+        font-family: system-ui, -apple-system, sans-serif;
+      }
+    </style>
+    <script type="text/javascript" src="${safeSrcAttr}"></script>
+  </head>
+  <body></body>
+</html>`;
 }
 
 export default function OffersPage() {
-const [config, setConfig] = useState(null);
-const [error, setError] = useState(null);
-const [loading, setLoading] = useState(true);
-const [reloadKey, setReloadKey] = useState(0);
+  const [config, setConfig] = useState<OfferState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [reloadKey, setReloadKey] = useState(0);
 
-useEffect(() => {
-let active = true;
+  useEffect(() => {
+    let active = true;
 
-(async () => {
-  try {
-    const res = await fetch("/api/offers/config", { cache: "no-store" });
-    const json = await res.json();
+    async function loadConfig() {
+      try {
+        const res = await fetch("/api/offers/config", { cache: "no-store" });
+        const json = (await res.json()) as OfferConfigResponse;
 
-    const trackingId =
-      typeof json?.tracking_id === "string" && json.tracking_id.trim()
-        ? json.tracking_id.trim()
-        : typeof json?.subid === "string" && json.subid.trim()
-          ? json.subid.trim()
-          : "";
+        if (!active) return;
 
-    const fallbackSrc =
-      "https://filestrue.com/script_include.php?id=" +
-      encodeURIComponent(CPAGRIP_WALL_ID);
+        if (res.status === 403 || json?.available === false) {
+          setConfig({
+            trackingId: "",
+            scriptSrc: "",
+            available: false,
+            message:
+              json?.message ??
+              "Offers are unavailable on this connection (VPN/Proxy detected).",
+          });
+          return;
+        }
 
-    const scriptSrc =
-      typeof json?.script_src === "string" && json.script_src.trim()
-        ? json.script_src.trim()
-        : fallbackSrc;
+        if (!res.ok) {
+          throw new Error(json?.error ?? json?.message ?? "Failed to load offers");
+        }
 
-    if (res.status === 403 || json?.available === false) {
-      if (active) {
+        const resolvedTrackingId =
+          typeof json?.tracking_id === "string" && json.tracking_id.trim()
+            ? json.tracking_id.trim()
+            : typeof json?.subid === "string"
+              ? json.subid.trim()
+              : "";
+
+        const resolvedScriptSrc =
+          typeof json?.script_src === "string" && json.script_src.trim()
+            ? json.script_src.trim()
+            : typeof json?.offer_url === "string" && json.offer_url.trim()
+              ? json.offer_url.trim()
+              : DEFAULT_SCRIPT_SRC;
+
         setConfig({
-          trackingId: "",
-          scriptSrc,
-          available: false,
-          message:
-            typeof json?.message === "string" && json.message.trim()
-              ? json.message
-              : "Offers are unavailable on this connection (VPN/Proxy detected).",
+          trackingId: resolvedTrackingId,
+          scriptSrc: resolvedScriptSrc,
+          available: Boolean(json?.available ?? true),
+          message: typeof json?.message === "string" ? json.message : null,
         });
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : "Failed to load offers");
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
       }
-      return;
     }
 
-    if (!res.ok) {
-      throw new Error(
-        typeof json?.error === "string"
-          ? json.error
-          : typeof json?.message === "string"
-            ? json.message
-            : "Failed to load offers"
-      );
-    }
+    loadConfig();
 
-    if (active) {
-      setConfig({
-        trackingId,
-        scriptSrc,
-        available: Boolean(json?.available ?? true),
-        message: typeof json?.message === "string" ? json.message : null,
-      });
-    }
-  } catch (e) {
-    if (active) {
-      setError(e instanceof Error ? e.message : "Failed to load offers");
-    }
-  } finally {
-    if (active) {
-      setLoading(false);
-    }
-  }
-})();
+    return () => {
+      active = false;
+    };
+  }, []);
 
-return () => {
-  active = false;
-};
+  const cpagripSrcDoc = useMemo(() => {
+    if (!config?.available || !config.trackingId) return "";
+    return buildCpagripSrcDoc(config.trackingId, config.scriptSrc);
+  }, [config]);
 
+  const isAvailable = Boolean(config?.available && config?.trackingId && cpagripSrcDoc);
 
-}, []);
+  return (
+    <>
+      <NavBar />
+      <main className="mx-auto max-w-5xl px-4 py-8">
+        <h1 className="text-2xl font-bold text-white">Earn Points</h1>
+        <p className="mt-1 text-white/60">
+          Complete CPA offers globally. Rewards are credited automatically.
+        </p>
 
-const cpagripSrcDoc =
-config?.available && config?.trackingId
-? buildCpagripSrcDoc(config.trackingId, config.scriptSrc)
-: "";
+        {error && (
+          <div className="mt-6 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300">
+            {error}
+          </div>
+        )}
 
-return (
-<>
-
-Earn Points
-
-Complete CPA offers globally. Rewards are credited automatically.
-
-{error && (
-
-)}
+        <div className="mt-6">
+          {loading ? (
+            <Skeleton className="h-[420px] w-full" />
+          ) : !isAvailable ? (
+            <div className="rounded-2xl border border-brand-border bg-brand-card p-8 text-center">
+              <p className="text-lg font-semibold text-white">Offers unavailable right now</p>
+              <p className="mt-2 text-sm text-white/60">
+                {config?.message ??
+                  "Please disable any VPN/Proxy and refresh the page to access offers."}
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-hidden rounded-2xl border border-brand-border bg-brand-card">
+              <div className="flex items-center justify-between border-b border-brand-border px-4 py-3">
+                <span className="text-sm text-white/60">CPAgrip Offerwall</span>
+                <button
+                  type="button"
+                  onClick={() => setReloadKey((k) => k + 1)}
+                  className="rounded-lg bg-brand-purple px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-purple-dark"
+                >
+                  Refresh Offers
+                </button>
+              </div>
+              <iframe
+                key={reloadKey}
+                srcDoc={cpagripSrcDoc}
+                title="CPAgrip Offerwall"
+                className="h-[75vh] min-h-[540px] w-full border-0"
+                sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
+              />
+            </div>
+          )}
+        </div>
+      </main>
+    </>
+  );
+}
