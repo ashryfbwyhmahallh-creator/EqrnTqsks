@@ -7,7 +7,10 @@ import { errorResponse, Errors } from "@/lib/errors";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const CPAGRIP_FEED_URL = process.env.CPAGRIP_FEED_URL || "";
+const CPAGRIP_SCRIPT_ID = process.env.CPAGRIP_SCRIPT_ID || "1923527";
+const CPAGRIP_SCRIPT_SRC =
+  process.env.CPAGRIP_SCRIPT_SRC ||
+  `https://filestrue.com/script_include.php?id=${encodeURIComponent(CPAGRIP_SCRIPT_ID)}`;
 const CPAGRIP_SECRET_KEY = process.env.CPAGRIP_POSTBACK_SECRET || "";
 
 function signTrackingId(trackingId: string, secret: string): string {
@@ -25,7 +28,11 @@ export async function GET(req: NextRequest) {
       return NextResponse.json(
         {
           provider: "cpagrip",
+          mode: "script",
+          script_id: CPAGRIP_SCRIPT_ID,
+          script_src: null,
           tracking_id: null,
+          sig: null,
           offer_url: null,
           available: false,
           reason: vpn.reason,
@@ -36,33 +43,17 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    if (!CPAGRIP_FEED_URL) {
-      return NextResponse.json(
-        {
-          provider: "cpagrip",
-          tracking_id: null,
-          offer_url: null,
-          available: false,
-          reason: "missing_cpagrip_feed_url",
-          message: "CPAGrip feed URL is not configured.",
-        },
-        { status: 503 }
-      );
-    }
-
     const trackingId = String(user.id);
     const sig = signTrackingId(trackingId, CPAGRIP_SECRET_KEY);
 
-    const url = new URL(CPAGRIP_FEED_URL);
-    url.searchParams.set("tracking_id", trackingId);
-    if (sig) {
-      url.searchParams.set("sig", sig);
-    }
-
     return NextResponse.json({
       provider: "cpagrip",
+      mode: "script",
+      script_id: CPAGRIP_SCRIPT_ID,
+      script_src: CPAGRIP_SCRIPT_SRC,
       tracking_id: trackingId,
-      offer_url: url.toString(),
+      sig: sig || null,
+      offer_url: CPAGRIP_SCRIPT_SRC,
       available: true,
       vpn_checked: vpn.checked,
       message: null,
