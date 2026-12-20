@@ -1,67 +1,97 @@
-import crypto from "crypto";
-import { NextResponse, type NextRequest } from "next/server";
-import { resolveUser } from "@/lib/auth";
-import { detectVpn, clientIp } from "@/lib/services/vpn";
-import { errorResponse, Errors } from "@/lib/errors";
+import type { NextRequest } from "next/server";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
-const CPAGRIP_SCRIPT_ID = process.env.CPAGRIP_SCRIPT_ID || "1923527";
-const CPAGRIP_SCRIPT_SRC =
-  process.env.CPAGRIP_SCRIPT_SRC ||
-  `https://filestrue.com/script_include.php?id=${encodeURIComponent(CPAGRIP_SCRIPT_ID)}`;
-const CPAGRIP_SECRET_KEY = process.env.CPAGRIP_POSTBACK_SECRET || "";
-
-/**
- * Generates an HMAC-SHA256 signature for the tracking ID to protect postback linking.
- */
-function signTrackingId(trackingId: string, secret: string): string {
-  if (!secret) return "";
-  return crypto.createHmac("sha256", secret).update(trackingId).digest("hex");
+export interface VpnCheckResult {
+  blocked: boolean;
+  checked: boolean;
+  reason: string | null;
 }
 
-export async function GET(req: NextRequest) {
-  try {
-    const user = await resolveUser();
-    if (!user) throw Errors.unauthorized();
+/**
+ * Extracts the real client IP address from request headers (Vercel / Cloudflare / Proxy aware).
+ */
+export function clientIp(headers: Headers | NextRequest["headers"]): string {
+  const xff = headers.get("x-forwarded-for");
+  if (xff) {
+    const first = xff.split(",")[0]?.trim();
+    if (first) return first;
+  }
 
-    const vpn = await detectVpn(clientIp(req.headers));
-    if (vpn.blocked) {
-      return NextResponse.json(
-        {
-          provider: "cpagrip",
-          mode: "script",
-          script_id: CPAGRIP_SCRIPT_ID,
-          script_src: null,
-          tracking_id: null,
-          sig: null,
-          offer_url: null,
-          available: false,
-          reason: vpn.reason,
-          message:
-            "Offers unavailable: VPN/proxy/Tor traffic detected. Disable it and refresh.",
-        },
-        { status: 403 }
-      );
+  const realIp = headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp;
+
+  const cfIp = headers.get("cf-connecting-ip")?.trim();
+  if (cfIp) return cfIp;
+
+  return "";
+}
+
+/**
+ * Checks an IP address against ProxyCheck (when configured) with fail-closed fallback
+ * on network/API errors so VPN/Proxy traffic cannot bypass restrictions.
+ */
+export async function detectVpn(ip: string): Promise<VpnCheckResult> {
+  const normalizedIp = (ip || "").trim();
+
+  if (!normalizedIp || normalizedIp === "127.0.0.1" || normalizedIp === "::1") {
+    return {
+      blocked: true,
+      checked: false,
+      reason: "missing_or_local_ip",
+    };
+  }
+
+  const apiKey = (process.env.PROXYCHECK_API_KEY || "").trim();
+  if (!apiKey) {
+    const strict = process.env.STRICT_VPN_CHECK === "true";
+    return {
+      blocked: strict,
+      checked: false,
+      reason: strict ? "missing_proxycheck_key" : null,
+    };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 3500);
+
+    const url = `https://proxycheck.io/v2/${encodeURIComponent(normalizedIp)}?key=${encodeURIComponent(apiKey)}&vpn=1&asn=1`;
+    const res = await fetch(url, {
+      cache: "no-store",
+      signal: controller.signal,
+    });
+
+    clearTimeout(timeoutId);
+
+    if (!res.ok) {
+      return {
+        blocked: true,
+        checked: false,
+        reason: `proxycheck_http_${res.status}`,
+      };
     }
 
-    const trackingId = String(user.id);
-    const sig = signTrackingId(trackingId, CPAGRIP_SECRET_KEY);
+    const data = (await res.json()) as Record<string, unknown>;
+    const ipData = (data[normalizedIp] || {}) as Record<string, unknown>;
+    const proxyFlag = String(ipData.proxy || "").toLowerCase();
+    const typeLabel = String(ipData.type || "").toLowerCase();
 
-    return NextResponse.json({
-      provider: "cpagrip",
-      mode: "script",
-      script_id: CPAGRIP_SCRIPT_ID,
-      script_src: CPAGRIP_SCRIPT_SRC,
-      tracking_id: trackingId,
-      sig: sig || null,
-      offer_url: CPAGRIP_SCRIPT_SRC,
-      available: true,
-      vpn_checked: vpn.checked,
-      message: null,
-    });
-  } catch (err) {
-    return errorResponse(err);
+    const isBlocked =
+      proxyFlag === "yes" ||
+      typeLabel.includes("vpn") ||
+      typeLabel.includes("proxy") ||
+      typeLabel.includes("tor") ||
+      typeLabel.includes("hosting");
+
+    return {
+      blocked: isBlocked,
+      checked: true,
+      reason: isBlocked ? `proxycheck_${typeLabel || proxyFlag}` : null,
+    };
+  } catch {
+    return {
+      blocked: true,
+      checked: false,
+      reason: "proxycheck_timeout_or_error",
+    };
   }
 }
