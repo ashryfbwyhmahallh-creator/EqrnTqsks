@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   description:
     "EarnTasks is a global rewards platform. Complete real offers, earn points, invite friends, and redeem for gaming rewards.",
   other: {
-    "offerwall-verification": "XlBf3qAiS14-48s1CNqsmbCaOTAhNTI2TtVFrCU9CjM",
+    "google-site-verificqtion": "XlBf3qAiS14-48s1CNqsmbCaOTAhNTI2TtVFrCU9CjM",
   },
 };
 
